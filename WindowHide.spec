@@ -29,6 +29,9 @@ TRIM = os.environ.get("WH_TRIM", "1") != "0"
 ASSETS = ROOT / "windowhide" / "assets"
 ICON = ASSETS / "icon.ico"
 MANIFEST = ROOT / "tools" / "WindowHide.manifest"
+# exe 的版本资源(右键属性→详细信息里的文件版本/产品名/说明)。
+# 由 tools/build_exe.py 按 windowhide/__init__.py 的 __version__ 生成。
+VERSION = ROOT / "tools" / "version_info.txt"
 ENTRY = ROOT / "run.pyw"
 
 # 用不到的 Qt 模块(Python 绑定层)。这个工具只用 QtCore/QtGui/QtWidgets。
@@ -134,4 +137,5 @@ exe = EXE(
     entitlements_file=None,
     icon=[str(ICON)],
     manifest=str(MANIFEST),
+    version=str(VERSION),
 )

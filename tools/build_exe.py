@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -32,6 +33,7 @@ MANIFEST = ROOT / "tools" / "WindowHide.manifest"
 ICON = ASSETS / "icon.ico"
 ENTRY = ROOT / "run.pyw"
 NAME = "WindowHide"
+VERSION_FILE = ROOT / "tools" / "version_info.txt"
 
 # 排除表和二进制过滤都在 WindowHide.spec 里 —— 命令行参数没法过滤 DLL,
 # 而 Pyside6 的 hook 会白塞 40+ MB 用不到的 Qt 组件进来(详见 spec 顶部注释)。
@@ -56,6 +58,67 @@ def check_env() -> None:
         sys.exit("当前解释器没有 PySide6,请用项目 .venv 里的 python 跑")
 
 
+_VERSION_TEMPLATE = """\
+# 由 tools/build_exe.py 根据 windowhide/__init__.py 的 __version__ 自动生成,别手改。
+# PyInstaller 的 EXE(version=...) 只认 VSVersionInfo 这种文本格式。
+VSVersionInfo(
+  ffi=FixedFileInfo(
+    filevers=({v0}, {v1}, {v2}, {v3}),
+    prodvers=({v0}, {v1}, {v2}, {v3}),
+    mask=0x3f,
+    flags=0x0,
+    OS=0x40004,
+    fileType=0x1,
+    subtype=0x0,
+    date=(0, 0)
+  ),
+  kids=[
+    StringFileInfo(
+      [
+        StringTable(
+          '040904B0',
+          [StringStruct('CompanyName', 'WindowHide'),
+           StringStruct('FileDescription', 'WindowHide - 窗口隐藏工具'),
+           StringStruct('FileVersion', '{ver}'),
+           StringStruct('InternalName', 'WindowHide'),
+           StringStruct('LegalCopyright', 'MIT License'),
+           StringStruct('OriginalFilename', 'WindowHide.exe'),
+           StringStruct('ProductName', 'WindowHide'),
+           StringStruct('ProductVersion', '{ver}')])
+      ]),
+    VarFileInfo([VarStruct('Translation', [1033, 1200])])
+  ]
+)
+"""
+
+
+def write_version_file() -> Path:
+    """把 `windowhide/__init__.py` 的 `__version__` 写进 exe 的版本资源文件。
+
+    为什么每次打包现生成而不是手维护:PyInstaller 的 `EXE(version=...)` 只认
+    这种 VSVersionInfo 文本。手写一份就得改两处(__init__.py 和这里),
+    迟早对不上 —— 这里直接从 `__init__.py` 读,版本号只有一处来源。
+
+    效果:右键 exe → 属性 → 详细信息能看到文件版本 / 产品名 / 说明;
+    任务管理器里也会认出 "WindowHide" 而不是 "Python"。
+    """
+    src = (ROOT / "windowhide" / "__init__.py").read_text(encoding="utf-8")
+    m = re.search(r'^__version__\s*=\s*["\']([^"\']+)["\']', src, re.M)
+    if not m:
+        sys.exit("windowhide/__init__.py 里找不到 __version__")
+    ver = m.group(1)
+    parts = (ver.split(".") + ["0", "0", "0", "0"])[:4]
+    try:
+        nums = [int(p) for p in parts]
+    except ValueError:
+        sys.exit(f"__version__ 不是点分数字版本号:{ver!r}")
+    text = _VERSION_TEMPLATE.format(ver=ver, v0=nums[0], v1=nums[1],
+                                    v2=nums[2], v3=nums[3])
+    VERSION_FILE.write_text(text, encoding="utf-8")
+    print(f"  版本资源:{ver} → {VERSION_FILE.relative_to(ROOT)}")
+    return VERSION_FILE
+
+
 def build(clean: bool = False, trim: bool = True) -> int:
     if clean:
         for d in (ROOT / "build", ROOT / "dist"):
@@ -64,6 +127,7 @@ def build(clean: bool = False, trim: bool = True) -> int:
                 shutil.rmtree(d, ignore_errors=True)
 
     # 打包参数(onefile / windowed / 图标 / manifest / 资源)全在 spec 里
+    write_version_file()
     args = [sys.executable, "-m", "PyInstaller", "--noconfirm", str(SPEC)]
     env = dict(os.environ, WH_TRIM="1" if trim else "0")
 
