@@ -1173,6 +1173,34 @@ def soft_hidden_ok(hwnd: int, timeout: float = 0.55,
     return not covers_screen_center(hwnd)
 
 
+# 任务栏/Alt+Tab 的两个"开关"位。这条规则很反直觉:
+#   · `WS_EX_TOOLWINDOW` 让窗口不进任务栏 / Alt+Tab
+#   · **但 `WS_EX_APPWINDOW` 优先级更高** —— 两个位同时存在时,Windows 按
+#     "要在任务栏显示"处理,任务栏按钮照旧。
+#
+# 实测(2026-12-15,用户截图):PotPlayer 的 ex_style = 0x40018,自带 APPWINDOW。
+# 软隐藏(挪出屏幕)时只加了 TOOLWINDOW → 窗口画面是"藏"了,任务栏图标还在。
+# 所以软隐藏/区域隐藏这类**窗口仍然 visible** 的隐藏方式,必须同时把
+# APPWINDOW 摘掉;恢复时按原值加回来(它可能是程序自己显式要的)。
+_HIDE_EX_MASK = WS_EX_TOOLWINDOW | WS_EX_APPWINDOW
+
+
+def _enter_tool_mode(hwnd: int) -> None:
+    """让窗口从任务栏/Alt+Tab 消失:加 TOOLWINDOW + **摘掉 APPWINDOW**。"""
+    set_ex_style(hwnd, add=WS_EX_TOOLWINDOW, remove=WS_EX_APPWINDOW)
+
+
+def _restore_ex_bits(hwnd: int, orig_ex: int) -> None:
+    """把 TOOLWINDOW / APPWINDOW 两个位恢复成隐藏前的样子。
+
+    🔴 两个参数不能重叠:`set_ex_style` 是 `(old | add) & ~remove`,
+    add 和 remove 里都出现的位会被 remove 抹掉 —— 那样 add 等于白加。
+    所以 add 给"原值里有的",remove 给"原值里没有的"。
+    """
+    keep = orig_ex & _HIDE_EX_MASK
+    set_ex_style(hwnd, add=keep, remove=_HIDE_EX_MASK & ~keep)
+
+
 def hide_region(hwnd: int) -> tuple[int, tuple[int, int, int, int], bool]:
     """区域隐藏:把窗口可见区域设成空。返回 (原样式, 原矩形, 成功?)。
 
@@ -1198,14 +1226,13 @@ def hide_region(hwnd: int) -> tuple[int, tuple[int, int, int, int], bool]:
             pass
         return ex, rect, False
     # 加上 TOOLWINDOW 一起做:否则 Alt+Tab / 任务栏里还留着它的名字
-    set_ex_style(hwnd, add=WS_EX_TOOLWINDOW)
+    _enter_tool_mode(hwnd)
     time.sleep(0.15)
     ok = not covers_screen_center(hwnd)
     if not ok:
         # 区域设了却还占着画面(独占 flip 模式下有可能):如实回滚
         clear_region(hwnd)
-        set_ex_style(hwnd, remove=WS_EX_TOOLWINDOW,
-                     add=ex & WS_EX_TOOLWINDOW)
+        _restore_ex_bits(hwnd, ex)
         try:
             from ..log import write
             write(f"设了空区域但画面没变(hwnd={hwnd:#x}),这条对它无效")
@@ -1215,12 +1242,11 @@ def hide_region(hwnd: int) -> tuple[int, tuple[int, int, int, int], bool]:
 
 
 def restore_region(hwnd: int, ex_style: int) -> bool:
-    """取消区域隐藏:清空区域让它重新露面 + 摘掉 TOOLWINDOW。"""
+    """取消区域隐藏:清空区域让它重新露面 + 摘掉 TOOLWINDOW、还原 APPWINDOW。"""
     if not IsWindow(hwnd):
         return False
     ok = clear_region(hwnd)
-    set_ex_style(hwnd, remove=WS_EX_TOOLWINDOW,
-                 add=ex_style & WS_EX_TOOLWINDOW)
+    _restore_ex_bits(hwnd, ex_style)
     return ok
 
 
@@ -1244,7 +1270,8 @@ def hide_soft(hwnd: int) -> tuple[int, tuple[int, int, int, int], bool]:
     """
     ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
     rect = get_window_rect(hwnd)
-    set_ex_style(hwnd, add=WS_EX_TOOLWINDOW)
+    # 加 TOOLWINDOW 之外还要摘 APPWINDOW —— 否则任务栏图标还在(见 _HIDE_EX_MASK)
+    _enter_tool_mode(hwnd)
 
     # ① 异步挪:正常窗口这一步就结束了
     push_offscreen(hwnd)
@@ -1303,8 +1330,8 @@ def restore_soft(hwnd: int, ex_style: int,
         return False
     x, y, right, bottom = rect
     w, h = max(1, right - x), max(1, bottom - y)
-    set_ex_style(hwnd, remove=WS_EX_TOOLWINDOW,
-                 add=ex_style & WS_EX_TOOLWINDOW)
+    # 两个位都恢复成隐藏前的样子(隐藏时摘了 APPWINDOW,见 _HIDE_EX_MASK)
+    _restore_ex_bits(hwnd, ex_style)
     SetWindowPos(hwnd, None, x, y, w, h,
                  SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS)
     deadline = time.monotonic() + 1.2
