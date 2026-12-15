@@ -139,6 +139,10 @@ file is kept as `config.v1.bak.json`.
   report "could not hide" instead of minimizing (minimizing can leave some engines
   in a state they never recover from). Setting the game to *borderless windowed*
   makes everything work.
+- **A browser playing a video in fullscreen** is *not* affected by the above: it
+  is hidden the normal way (`SW_HIDE`). The empty-region technique is deliberately
+  not used there — Chromium's compositor ignores the window region and would paint
+  the whole screen white.
 - Tray icons registered by GUID (some Electron apps) cannot be removed from outside
   the process; the window itself is still hidden.
 - Windows owned by an unresponsive process are skipped on purpose.

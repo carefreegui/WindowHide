@@ -64,12 +64,22 @@ def should_hide_soft(win, screen_px: int) -> bool:
     判据(满足任一):
     * 分类是「游戏」—— 这类引擎的暂停行为是通病
     * 窗口面积超过屏幕的 35% —— 全屏/准全屏程序普遍有同样的毛病
+
+    ⚠ **浏览器一律不软隐藏,直接 SW_HIDE**。
+    浏览器视频全屏的窗口也是"无标题栏 + 铺满整屏",`s_fullscreen` 同样成立;
+    以前它会被当成全屏游戏走"空区域"隐藏(`SetWindowRgn` 设空) —— 但
+    Chromium 的合成器不看窗口区域,窗口区域设空了它照样把视频画面贴回来,
+    结果屏幕变成**一整片白**(用户实测 2026-12-15,全屏视频隐藏后白屏)。
+    浏览器是多进程的程序,隐藏窗口对它完全安全,不需要软隐藏兜底。
     """
     try:
-        if classify_window(win) == "game":
-            return True
+        kind = classify_window(win)
     except Exception:           # noqa: BLE001 - 分类失败不该拦住隐藏
-        pass
+        kind = ""
+    if kind == "game":
+        return True
+    if kind == "browser":
+        return False
     r = win.rect
     area = max(0, r[2] - r[0]) * max(0, r[3] - r[1])
     return bool(screen_px) and area >= screen_px * 0.35
@@ -842,6 +852,9 @@ class HideController(QObject):
                 #    SetWindowPos 一次都改不动(矩形全程不变,它在
                 #    WM_WINDOWPOSCHANGING 里就把位置钉死了),所以对全屏窗口
                 #    挪位置是白费时间 —— 而窗口区域不需要窗口同意,直接有效。
+                #    ⚠ 浏览器不会走到这里 —— 见 should_hide_soft:它被排除在
+                #    软隐藏之外,直接 SW_HIDE。否则 Chromium 合成器不管窗口
+                #    区域,设空只会变成整屏白。
                 if fullscreen:
                     ce, cr, cok = win32.hide_region(w.hwnd)
                     if cok:
